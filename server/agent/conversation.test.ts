@@ -290,7 +290,7 @@ describe("runConversationTurn", () => {
       const routes: Record<string, unknown> = {
         "/movie?tmdbId=": [],
         "/movie/lookup/tmdb": { title: "Inception", year: 2010 },
-        "/qualityprofile": [{ id: 1 }],
+        "/qualityprofile": [{ id: 1, items: [] }],
         "/rootfolder": [{ path: "/movies" }],
         "/api/v3/movie": { title: "Inception", year: 2010, id: 42, titleSlug: "inception-2010" },
       };

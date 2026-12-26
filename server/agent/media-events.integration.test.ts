@@ -36,7 +36,7 @@ describe("a tool's result and the event extracted from it", () => {
     stub({
       "/movie?tmdbId=": [],
       "/movie/lookup/tmdb": { title: "Inception", year: 2010 },
-      "/qualityprofile": [{ id: 1 }],
+      "/qualityprofile": [{ id: 1, items: [] }],
       "/rootfolder": [{ path: "/movies" }],
       "/api/v3/movie": { title: "Inception", year: 2010, id: 42, titleSlug: "inception-2010" },
     });
@@ -57,7 +57,7 @@ describe("a tool's result and the event extracted from it", () => {
       "/series/lookup": [
         { title: "Severance", year: 2022, tvdbId: 371980, seasons: [{ seasonNumber: 1 }] },
       ],
-      "/qualityprofile": [{ id: 1 }],
+      "/qualityprofile": [{ id: 1, items: [] }],
       "/rootfolder": [{ path: "/tv" }],
       "/api/v3/series": {
         title: "Severance",

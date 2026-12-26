@@ -67,6 +67,7 @@ export function extractMediaEvent(
       };
 
     case "download_movie":
+    case "grab_movie_release":
       return {
         action: "download",
         mediaType: "movie",

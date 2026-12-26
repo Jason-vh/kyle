@@ -100,10 +100,10 @@ async function recordRequest(input: RecordInput): Promise<void> {
   }
 }
 
-async function addToRadarr(tmdbId: number): Promise<RadarrMovie> {
+async function addToRadarr(tmdbId: number, in4k: boolean): Promise<RadarrMovie> {
   const lookup = await radarr.lookupMovieByTmdbId(tmdbId);
   if (!lookup?.title) throw new MediaNotFoundError("movie", tmdbId);
-  return radarr.addMovie(lookup.title, lookup.year, tmdbId);
+  return radarr.addMovie({ title: lookup.title, year: lookup.year, tmdbId, in4k });
 }
 
 /**
@@ -112,6 +112,8 @@ async function addToRadarr(tmdbId: number): Promise<RadarrMovie> {
  */
 export async function requestMovie(input: {
   tmdbId: number;
+  /** Absent is no, and it changes nothing for a movie already held. */
+  in4k?: boolean;
   requestedBy?: Requester;
   posterPath?: string;
 }): Promise<{ status: RequestStatus; movie: RadarrMovie }> {
@@ -120,7 +122,7 @@ export async function requestMovie(input: {
     let status: RequestStatus = "existing";
     if (!movie) {
       try {
-        movie = await addToRadarr(input.tmdbId);
+        movie = await addToRadarr(input.tmdbId, input.in4k ?? false);
         status = "added";
       } catch (error) {
         if (!(error instanceof ApiError) || ![400, 409].includes(error.status)) throw error;

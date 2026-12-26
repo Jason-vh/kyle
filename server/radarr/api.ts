@@ -4,9 +4,11 @@ import type {
   RadarrHistoryResponse,
   RadarrMovie,
   RadarrMovieFile,
+  RadarrQualityProfile,
   RadarrQueueResponse,
   RadarrRelease,
 } from "./types.ts";
+import { allows4k } from "./utils.ts";
 import { createApiClient, optional } from "#server/http/client.ts";
 import { readAllPages } from "#server/http/pagination.ts";
 import { requireEnv } from "#server/config.ts";
@@ -50,16 +52,48 @@ export async function getLibraryMovieByTmdbId(tmdbId: number): Promise<RadarrMov
   return movie;
 }
 
-export async function addMovie(title: string, year: number, tmdbId: number): Promise<RadarrMovie> {
-  const [qualityProfiles, rootFolders] = await Promise.all([
-    request<{ id: number }[]>("/qualityprofile"),
+export async function getQualityProfiles(): Promise<RadarrQualityProfile[]> {
+  return request<RadarrQualityProfile[]>("/qualityprofile");
+}
+
+/** The profile for movies wanted in 4K, or the one for every other movie. */
+function pickProfile(profiles: RadarrQualityProfile[], in4k: boolean): RadarrQualityProfile {
+  const profile = profiles.find((each) => allows4k(each) === in4k);
+  if (!profile) {
+    throw new Error(`Radarr has no quality profile that ${in4k ? "allows" : "leaves out"} 4K`);
+  }
+  return profile;
+}
+
+/** Lets Radarr take 4K releases of a movie; one that already may is left alone. */
+export async function allow4k(movie: RadarrMovie): Promise<void> {
+  const profiles = await getQualityProfiles();
+  const current = profiles.find((profile) => profile.id === movie.qualityProfileId);
+  if (current && allows4k(current)) return;
+
+  const { id } = pickProfile(profiles, true);
+  await request<unknown>("/movie/editor", {
+    method: "PUT",
+    body: JSON.stringify({ movieIds: [movie.id], qualityProfileId: id }),
+  });
+}
+
+export async function addMovie(input: {
+  title: string;
+  year: number;
+  tmdbId: number;
+  in4k: boolean;
+}): Promise<RadarrMovie> {
+  const { title, year, tmdbId, in4k } = input;
+  const [profiles, rootFolders] = await Promise.all([
+    getQualityProfiles(),
     request<{ path: string }[]>("/rootfolder"),
   ]);
 
-  const qualityProfile = qualityProfiles[0];
+  const qualityProfile = pickProfile(profiles, in4k);
   const rootFolder = rootFolders[0];
-  if (!qualityProfile || !rootFolder) {
-    throw new Error("No quality profiles or root folders configured");
+  if (!rootFolder) {
+    throw new Error("No root folders configured");
   }
 
   const movieData = {
@@ -151,6 +185,14 @@ export async function removeQueueItem(id: number, blocklist: boolean): Promise<v
 /** Asks every indexer what it has for the movie, best first by Radarr's own ranking; grabs nothing. */
 export async function getReleases(movieId: number): Promise<RadarrRelease[]> {
   return searchRequest<RadarrRelease[]>(`/release?movieId=${movieId}`);
+}
+
+/** Downloads one release whatever Radarr thinks of it. Only works soon after `getReleases` listed it. */
+export async function grabRelease(release: RadarrRelease): Promise<void> {
+  await searchRequest<unknown>("/release", {
+    method: "POST",
+    body: JSON.stringify({ guid: release.guid, indexerId: release.indexerId }),
+  });
 }
 
 export async function getHistory(pageSize: number = 20): Promise<RadarrHistoryResponse> {

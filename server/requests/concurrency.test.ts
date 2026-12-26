@@ -34,7 +34,7 @@ function stubMovie(externalAdd = false) {
     const url = String(input);
     if (url.includes("/movie?tmdbId=")) return Response.json(state.added ? [movie] : []);
     if (url.includes("/movie/lookup/tmdb")) return Response.json(movie);
-    if (url.endsWith("/qualityprofile")) return Response.json([{ id: 1 }]);
+    if (url.endsWith("/qualityprofile")) return Response.json([{ id: 1, items: [] }]);
     if (url.endsWith("/rootfolder")) return Response.json([{ path: "/movies" }]);
     if (url.endsWith("/movie") && init.method === "POST") {
       state.posts++;
@@ -73,7 +73,7 @@ function stubSeries(held = true, externalAdd = false) {
       if (init.method === "PUT") state.series = JSON.parse(String(init.body));
       return Response.json(state.series);
     }
-    if (url.endsWith("/qualityprofile")) return Response.json([{ id: 1 }]);
+    if (url.endsWith("/qualityprofile")) return Response.json([{ id: 1, items: [] }]);
     if (url.endsWith("/rootfolder")) return Response.json([{ path: "/tv" }]);
     if (url.endsWith("/series") && init.method === "POST") {
       state.posts++;

@@ -5,6 +5,7 @@ import { buildTable } from "#server/agent/table.ts";
 import { requestMovie, type Requester } from "#server/requests/service.ts";
 import { removeLibraryItem } from "#server/library/service.ts";
 import { discardStalled } from "#server/requests/retry.ts";
+import * as ultra from "#server/ultra/api.ts";
 import { localToday } from "#server/time/days.ts";
 import { titleWithYear } from "#shared/media.ts";
 import * as radarr from "./api.ts";
@@ -15,6 +16,9 @@ import {
   toPartialHistoryRecord,
   toMovieDetails,
   summarizeReleases,
+  is4k,
+  releaseId,
+  sizeInGb,
 } from "./utils.ts";
 
 const emptyParams = Type.Object({});
@@ -118,6 +122,11 @@ const searchMoviesTool: Tool<typeof searchMoviesParams> = {
 
 const addMovieParams = Type.Object({
   tmdbId: Type.Number({ description: "The TMDB ID of the movie to add" }),
+  in4k: Type.Optional(
+    Type.Boolean({
+      description: "True only when the user asked for 4K. Movies are 1080p otherwise.",
+    }),
+  ),
 });
 
 /** Bound to the requester at call time, so the registry indexes it separately. */
@@ -137,10 +146,14 @@ export function createAddMovieTool(requestedBy?: Requester): Tool<typeof addMovi
   return {
     ...addMoviePresentation,
     description:
-      "Add a movie to Radarr. Requires TMDB ID. The movie will be monitored and downloaded (if available). Adding one already in the library is safe and changes nothing.",
+      "Add a movie to Radarr. Requires TMDB ID. The movie will be monitored and downloaded (if available). Adding one already in the library is safe and changes nothing; to get that one in 4K, use download_movie.",
     parameters: addMovieParams,
     async execute(params) {
-      const { status, movie } = await requestMovie({ tmdbId: params.tmdbId, requestedBy });
+      const { status, movie } = await requestMovie({
+        tmdbId: params.tmdbId,
+        in4k: params.in4k,
+        requestedBy,
+      });
       const name = titleWithYear(movie.title, movie.year);
       return jsonResult({
         title: movie.title,
@@ -185,6 +198,12 @@ export const removeMovieTool: Tool<typeof removeMovieParams> = {
 
 const downloadMovieParams = Type.Object({
   movieId: Type.Number({ description: "The Radarr ID of the movie to download" }),
+  in4k: Type.Optional(
+    Type.Boolean({
+      description:
+        "True only when the user asked for 4K. Lets Radarr take 4K releases of this movie from now on, then searches; a 4K copy replaces the one held.",
+    }),
+  ),
 });
 
 async function grabSince(movieId: number, since: string) {
@@ -218,6 +237,7 @@ export const downloadMovieTool: Tool<typeof downloadMovieParams> = {
   },
   async execute(params) {
     const movie = await radarr.getMovie(params.movieId);
+    if (params.in4k) await radarr.allow4k(movie);
     const discarded = await discardStalled("movie", params.movieId);
     const search = await radarr.searchMovie(params.movieId);
     const finished = await radarr.waitForCommand(search.id);
@@ -236,6 +256,65 @@ export const downloadMovieTool: Tool<typeof downloadMovieParams> = {
   },
 };
 
+const grabReleaseParams = Type.Object({
+  movieId: Type.Number({ description: "The Radarr ID of the movie" }),
+  releaseId: Type.String({ description: "The `releaseId` get_movie_releases gave" }),
+});
+
+const MIN_FREE_GB_AFTER_GRAB = 200;
+
+async function ensureRoomFor(sizeGb: number): Promise<void> {
+  const freeGb = sizeInGb((await ultra.getStats()).free_storage_bytes);
+  if (freeGb - sizeGb >= MIN_FREE_GB_AFTER_GRAB) return;
+  throw new Error(
+    `This release is ${sizeGb} GB and the seedbox has ${freeGb} GB free; ${MIN_FREE_GB_AFTER_GRAB} GB has to stay free.`,
+  );
+}
+
+export const grabMovieReleaseTool: Tool<typeof grabReleaseParams> = {
+  name: "grab_movie_release",
+  description:
+    "Download one particular release from get_movie_releases, even one Radarr rejects for its size or quality, such as a full 4K remux. Use it when the user wants something download_movie would not pick. It replaces the copy held, but only if its quality ranks at least as high. Full disc copies (BR-DISK) cannot be grabbed, since Plex does not play them.",
+  parameters: grabReleaseParams,
+  label: "Downloading a chosen release from Radarr",
+  action: true,
+  summary: (_args, payload) => `Grabbed a chosen release of ${movieName(payload)}`,
+  async execute(params) {
+    const [movie, releases] = await Promise.all([
+      radarr.getMovie(params.movieId),
+      radarr.getReleases(params.movieId),
+    ]);
+    const release = releases.find((each) => releaseId(each) === params.releaseId);
+    if (!release) {
+      throw new Error("The indexers no longer list that release; check get_movie_releases again.");
+    }
+    const quality = release.quality.quality.name;
+    if (quality === "BR-DISK") {
+      throw new Error("That is a full disc copy, which Plex cannot play. Pick a remux instead.");
+    }
+    if (!release.downloadAllowed) {
+      throw new Error("Radarr cannot tell that this release is of this movie.");
+    }
+
+    const sizeGb = sizeInGb(release.size);
+    await ensureRoomFor(sizeGb);
+    if (is4k(release)) await radarr.allow4k(movie);
+    await radarr.grabRelease(release);
+
+    return jsonResult({
+      title: movie.title,
+      year: movie.year,
+      radarrId: movie.id,
+      tmdbId: movie.tmdbId,
+      imdbId: movie.imdbId,
+      titleSlug: movie.titleSlug,
+      grabbed: { release: release.title, quality, sizeGb },
+      message:
+        "Radarr sent it to the download client. It shows in get_movie_queue, usually within a minute.",
+    });
+  },
+};
+
 const getMovieReleasesParams = Type.Object({
   movieId: Type.Number({ description: "The Radarr ID of the movie" }),
 });
@@ -243,13 +322,18 @@ const getMovieReleasesParams = Type.Object({
 const getMovieReleasesTool: Tool<typeof getMovieReleasesParams> = {
   name: "get_movie_releases",
   description:
-    "Ask the indexers which releases they have right now for a movie in the library, best first by Radarr's own ranking. `approved` are ones Radarr would take, `rejected` the best it would refuse, with why. This is how to answer whether a good version is available — not web search. It grabs nothing; download_movie grabs the best approved release.",
+    "Ask the indexers which releases they have right now for a movie in the library, best first by Radarr's own ranking. `approved` are ones Radarr would take now, `approvedIn4k` ones it would take once download_movie is called with `in4k`, and `rejected` the best of each quality it would refuse, with why; grab_movie_release can still get those. This is how to answer whether a good version is available — not web search. It grabs nothing; download_movie grabs the best approved release.",
   parameters: getMovieReleasesParams,
   label: "Searching indexers for releases",
   summary: "Checked available releases",
   async execute(params) {
-    const releases = await radarr.getReleases(params.movieId);
-    return jsonResult(summarizeReleases(releases));
+    const [movie, profiles, releases] = await Promise.all([
+      radarr.getMovie(params.movieId),
+      radarr.getQualityProfiles(),
+      radarr.getReleases(params.movieId),
+    ]);
+    const profile = profiles.find((each) => each.id === movie.qualityProfileId);
+    return jsonResult(summarizeReleases(releases, profile));
   },
 };
 
@@ -316,6 +400,7 @@ export const radarrTools = [
   searchMoviesTool,
   removeMovieTool,
   downloadMovieTool,
+  grabMovieReleaseTool,
   getMovieReleasesTool,
   getMovieQueueTool,
   getMovieHistoryTool,

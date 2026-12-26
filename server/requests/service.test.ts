@@ -74,7 +74,7 @@ describe("requestMovie", () => {
     const calls = stubServices({
       "/movie?tmdbId=": [],
       "/movie/lookup/tmdb": { title: "Arrival", year: 2016, id: null },
-      "/qualityprofile": [{ id: 1 }],
+      "/qualityprofile": [{ id: 1, items: [] }],
       "/rootfolder": [{ path: "/movies" }],
       "/api/v3/movie": { title: "Arrival", year: 2016, id: 77 },
     });
@@ -213,7 +213,7 @@ describe("requestSeries", () => {
           seasons: [{ seasonNumber: 1 }],
         },
       ],
-      "/qualityprofile": [{ id: 1 }],
+      "/qualityprofile": [{ id: 1, items: [] }],
       "/rootfolder": [{ path: "/tv" }],
       "/api/v3/series": { title: "Severance", year: 2022, id: 9, tmdbId: 95396 },
     });
@@ -263,7 +263,7 @@ function stubUnheld(status = "continuing") {
   };
   return stubServices({
     "/series/lookup": [lookup],
-    "/qualityprofile": [{ id: 1 }],
+    "/qualityprofile": [{ id: 1, items: [] }],
     "/rootfolder": [{ path: "/tv" }],
     "/api/v3/series": { ...lookup, id: 9, tmdbId: 95396 },
   });
@@ -446,7 +446,7 @@ describe("requestSeason", () => {
   test("adds a series it does not hold with that season alone monitored", async () => {
     const calls = stubSonarr({
       "/series/lookup": [{ ...SEVERANCE, id: null }],
-      "/qualityprofile": [{ id: 1 }],
+      "/qualityprofile": [{ id: 1, items: [] }],
       "/rootfolder": [{ path: "/tv" }],
       "/api/v3/series": { ...SEVERANCE, seasons: SEVERANCE.seasons.map((s) => ({ ...s })) },
     });
@@ -468,7 +468,7 @@ describe("requestSeason", () => {
   test("leaves a series it has just added to Sonarr", async () => {
     const calls = stubSonarr({
       "/series/lookup": [{ ...SEVERANCE, id: null }],
-      "/qualityprofile": [{ id: 1 }],
+      "/qualityprofile": [{ id: 1, items: [] }],
       "/rootfolder": [{ path: "/tv" }],
       "/api/v3/series": { ...SEVERANCE, seasons: SEVERANCE.seasons.map((s) => ({ ...s })) },
     });
