@@ -216,34 +216,3 @@ export interface RadarrCommand {
   status: string;
   queued: string;
 }
-
-/** A release an indexer has for a movie, as Radarr's interactive search judges it. */
-export interface RadarrRelease {
-  guid: string;
-  indexerId: number;
-  title: string;
-  quality: RadarrQualityInfo;
-  customFormatScore?: number;
-  size: number;
-  ageHours: number;
-  indexer: string;
-  protocol: "torrent" | "usenet";
-  seeders?: number;
-  approved: boolean;
-  /** False when Radarr cannot tell which movie the release is of. */
-  downloadAllowed: boolean;
-  rejections: string[];
-}
-
-/** One quality, or a named group of them, as a profile lists it. */
-export interface RadarrQualityProfileItem {
-  quality?: RadarrQuality;
-  items: RadarrQualityProfileItem[];
-  allowed: boolean;
-}
-
-export interface RadarrQualityProfile {
-  id: number;
-  name: string;
-  items: RadarrQualityProfileItem[];
-}

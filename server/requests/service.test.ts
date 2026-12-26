@@ -248,7 +248,7 @@ describe("requestSeries", () => {
 });
 
 /** Sonarr without Severance, which has specials, two seasons, and is still airing. */
-function stubUnheld(status = "continuing") {
+function stubUnheld(status = "continuing", profiles: unknown[] = [{ id: 1, items: [] }]) {
   const lookup = {
     title: "Severance",
     year: 2022,
@@ -263,7 +263,7 @@ function stubUnheld(status = "continuing") {
   };
   return stubServices({
     "/series/lookup": [lookup],
-    "/qualityprofile": [{ id: 1, items: [] }],
+    "/qualityprofile": profiles,
     "/rootfolder": [{ path: "/tv" }],
     "/api/v3/series": { ...lookup, id: 9, tmdbId: 95396 },
   });
@@ -294,6 +294,21 @@ describe("requestSeries, adding", () => {
       searchForMissingEpisodes: true,
       searchForCutoffUnmetEpisodes: false,
     });
+  });
+
+  test("adds it in 1080p unless 4K is asked for", async () => {
+    const profiles = [
+      { id: 5, items: [{ quality: { resolution: 2160 }, items: [], allowed: true }] },
+      { id: 7, items: [{ quality: { resolution: 1080 }, items: [], allowed: true }] },
+    ];
+
+    const plain = stubUnheld("continuing", profiles);
+    await requestSeries({ tmdbId: 95396 });
+    expect(addedSeries(plain).qualityProfileId).toBe(7);
+
+    const in4k = stubUnheld("continuing", profiles);
+    await requestSeason({ tmdbId: 95396, seasonNumber: 2, in4k: true });
+    expect(addedSeries(in4k).qualityProfileId).toBe(5);
   });
 
   test("asked nothing, takes every regular season and follows a series still airing", async () => {

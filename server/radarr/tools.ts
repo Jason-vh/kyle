@@ -5,7 +5,7 @@ import { buildTable } from "#server/agent/table.ts";
 import { requestMovie, type Requester } from "#server/requests/service.ts";
 import { removeLibraryItem } from "#server/library/service.ts";
 import { discardStalled } from "#server/requests/retry.ts";
-import * as ultra from "#server/ultra/api.ts";
+import { is4k, releaseToGrab, summarizeReleases, toGrabbed } from "#server/releases/releases.ts";
 import { localToday } from "#server/time/days.ts";
 import { titleWithYear } from "#shared/media.ts";
 import * as radarr from "./api.ts";
@@ -15,10 +15,6 @@ import {
   toPartialQueueItem,
   toPartialHistoryRecord,
   toMovieDetails,
-  summarizeReleases,
-  is4k,
-  releaseId,
-  sizeInGb,
 } from "./utils.ts";
 
 const emptyParams = Type.Object({});
@@ -261,16 +257,6 @@ const grabReleaseParams = Type.Object({
   releaseId: Type.String({ description: "The `releaseId` get_movie_releases gave" }),
 });
 
-const MIN_FREE_GB_AFTER_GRAB = 200;
-
-async function ensureRoomFor(sizeGb: number): Promise<void> {
-  const freeGb = sizeInGb((await ultra.getStats()).free_storage_bytes);
-  if (freeGb - sizeGb >= MIN_FREE_GB_AFTER_GRAB) return;
-  throw new Error(
-    `This release is ${sizeGb} GB and the seedbox has ${freeGb} GB free; ${MIN_FREE_GB_AFTER_GRAB} GB has to stay free.`,
-  );
-}
-
 export const grabMovieReleaseTool: Tool<typeof grabReleaseParams> = {
   name: "grab_movie_release",
   description:
@@ -284,20 +270,7 @@ export const grabMovieReleaseTool: Tool<typeof grabReleaseParams> = {
       radarr.getMovie(params.movieId),
       radarr.getReleases(params.movieId),
     ]);
-    const release = releases.find((each) => releaseId(each) === params.releaseId);
-    if (!release) {
-      throw new Error("The indexers no longer list that release; check get_movie_releases again.");
-    }
-    const quality = release.quality.quality.name;
-    if (quality === "BR-DISK") {
-      throw new Error("That is a full disc copy, which Plex cannot play. Pick a remux instead.");
-    }
-    if (!release.downloadAllowed) {
-      throw new Error("Radarr cannot tell that this release is of this movie.");
-    }
-
-    const sizeGb = sizeInGb(release.size);
-    await ensureRoomFor(sizeGb);
+    const release = await releaseToGrab(releases, params.releaseId);
     if (is4k(release)) await radarr.allow4k(movie);
     await radarr.grabRelease(release);
 
@@ -308,7 +281,7 @@ export const grabMovieReleaseTool: Tool<typeof grabReleaseParams> = {
       tmdbId: movie.tmdbId,
       imdbId: movie.imdbId,
       titleSlug: movie.titleSlug,
-      grabbed: { release: release.title, quality, sizeGb },
+      grabbed: toGrabbed(release),
       message:
         "Radarr sent it to the download client. It shows in get_movie_queue, usually within a minute.",
     });

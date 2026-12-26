@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { invalidateStats } from "#server/ultra/api.ts";
 import { createAddMovieTool, downloadMovieTool, grabMovieReleaseTool } from "./tools.ts";
-import type { RadarrRelease } from "./types.ts";
-import { releaseId } from "./utils.ts";
+import { releaseId } from "#server/releases/releases.ts";
+import type { Release } from "#server/releases/types.ts";
 
 process.env.RADARR_HOST = "http://radarr.test";
 process.env.RADARR_API_KEY = "k";
@@ -30,12 +30,12 @@ const remux = {
   quality: { quality: { name: "Remux-2160p", resolution: 2160 } },
   size: 90 * GB,
   downloadAllowed: true,
-} as RadarrRelease;
+} as Release;
 const disc = {
   ...remux,
   guid: "https://indexer.test/2",
   quality: { quality: { name: "BR-DISK", resolution: 1080 } },
-} as RadarrRelease;
+} as Release;
 
 const realFetch = globalThis.fetch;
 beforeEach(invalidateStats);

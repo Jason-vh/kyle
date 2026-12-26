@@ -9,8 +9,10 @@ import {
   type Requester,
 } from "#server/requests/service.ts";
 import { removeLibraryItem } from "#server/library/service.ts";
+import { is4k, releaseToGrab, summarizeReleases, toGrabbed } from "#server/releases/releases.ts";
 import { episodeCode, episodeLabel, titleWithYear } from "#shared/media.ts";
 import * as sonarr from "./api.ts";
+import type { SonarrSeries } from "./types.ts";
 import {
   isFollowing,
   toPartialSeries,
@@ -141,6 +143,12 @@ const addSeriesParams = Type.Object({
         "Keep up with the series: grab seasons announced later. Omit to follow a series still airing and not an ended one.",
     }),
   ),
+  in4k: Type.Optional(
+    Type.Boolean({
+      description:
+        "True only when the user asked for 4K. Applies to the whole series, which is 1080p otherwise.",
+    }),
+  ),
 });
 
 /** Bound to the requester at call time, so the registry indexes it separately. */
@@ -174,13 +182,14 @@ export function createAddSeriesTool(requestedBy?: Requester): Tool<typeof addSer
   return {
     ...addSeriesPresentation,
     description:
-      "Add a TV series to Sonarr and record who asked for it: which seasons to download now, and whether to follow it for new seasons. For a series Sonarr already holds, the seasons given are searched for and following is set as given; nothing else changes. To ask for one season, prefer request_season.",
+      "Add a TV series to Sonarr and record who asked for it: which seasons to download now, and whether to follow it for new seasons. For a series Sonarr already holds, the seasons given are searched for and following is set as given; nothing else changes. To ask for one season, prefer request_season; to get a series already held in 4K, use download_episodes.",
     parameters: addSeriesParams,
     async execute(params) {
       const { status, series } = await requestSeries({
         tvdbId: params.tvdbId,
         seasons: params.seasons,
         follow: params.follow,
+        in4k: params.in4k,
         requestedBy,
       });
       const name = titleWithYear(series.title, series.year);
@@ -203,6 +212,12 @@ const requestSeasonParams = Type.Object({
   seasonNumber: Type.Number({
     description: "The season wanted (0 for specials)",
   }),
+  in4k: Type.Optional(
+    Type.Boolean({
+      description:
+        "True only when the user asked for 4K. Lets Sonarr take 4K for every season of the series from now on, but searches only for this one.",
+    }),
+  ),
 });
 
 /** Bound to the requester at call time, so the registry indexes it separately. */
@@ -229,6 +244,7 @@ export function createRequestSeasonTool(requestedBy?: Requester): Tool<typeof re
         tvdbId: params.tvdbId,
         tmdbId: params.tmdbId,
         seasonNumber: params.seasonNumber,
+        in4k: params.in4k,
         requestedBy,
       });
       const name = titleWithYear(series.title, series.year);
@@ -426,12 +442,22 @@ const searchEpisodesParams = Type.Object({
       description: "Array of specific episode IDs to search for",
     }),
   ),
+  in4k: Type.Optional(
+    Type.Boolean({
+      description:
+        "True only when the user asked for 4K. Lets Sonarr take 4K for the whole series from now on, then searches as asked; 4K copies replace the ones held.",
+    }),
+  ),
 });
 
-const downloadEpisodesTool: Tool<typeof searchEpisodesParams> = {
+async function allow4kFor(series: SonarrSeries): Promise<string[]> {
+  return (await sonarr.allow4k(series)) ? [`Allowed 4K for ${series.title}`] : [];
+}
+
+export const downloadEpisodesTool: Tool<typeof searchEpisodesParams> = {
   name: "download_episodes",
   description:
-    "Search indexers and download missing episodes for a series, a specific season, or specific episodes. When seasonNumber is provided with seriesId, automatically monitors unmonitored episodes before searching.",
+    "Search indexers and download missing episodes for a series, a specific season, or specific episodes, or get ones already held in 4K. When seasonNumber is provided with seriesId, automatically monitors unmonitored episodes before searching.",
   parameters: searchEpisodesParams,
   label: "Downloading episodes from Sonarr",
   action: true,
@@ -462,6 +488,8 @@ const downloadEpisodesTool: Tool<typeof searchEpisodesParams> = {
           error: `Season ${params.seasonNumber} has no episodes in series ${series.title}`,
         });
       }
+
+      if (params.in4k) monitoringActions.push(...(await allow4kFor(series)));
 
       // Auto-monitor the season on the series if needed
       const season = series.seasons.find((s) => s.seasonNumber === params.seasonNumber);
@@ -496,10 +524,9 @@ const downloadEpisodesTool: Tool<typeof searchEpisodesParams> = {
     if (params.episodeIds && params.episodeIds.length > 0) {
       const monitoredEpisodes = await sonarr.monitorEpisodes(params.episodeIds, true);
       const seriesId = monitoredEpisodes[0]?.seriesId;
-      const [command, series] = await Promise.all([
-        sonarr.searchEpisodes(undefined, params.episodeIds),
-        seriesId ? sonarr.getSeries(seriesId) : Promise.resolve(undefined),
-      ]);
+      const series = seriesId ? await sonarr.getSeries(seriesId) : undefined;
+      if (params.in4k && series) monitoringActions.push(...(await allow4kFor(series)));
+      const command = await sonarr.searchEpisodes(undefined, params.episodeIds);
       return jsonResult({
         commandId: command.id,
         status: command.status,
@@ -507,22 +534,25 @@ const downloadEpisodesTool: Tool<typeof searchEpisodesParams> = {
         ...(series
           ? { seriesId: series.id, seriesTitle: series.title, tvdbId: series.tvdbId }
           : {}),
+        ...(monitoringActions.length > 0 ? { monitoringActions } : {}),
       });
     }
 
     // Series-wide search (no auto-monitoring)
     if (params.seriesId) {
-      const [command, series] = await Promise.all([
-        sonarr.searchEpisodes(params.seriesId),
-        sonarr.getSeries(params.seriesId),
-      ]);
+      const series = await sonarr.getSeries(params.seriesId);
+      if (params.in4k) monitoringActions.push(...(await allow4kFor(series)));
+      const command = await sonarr.searchEpisodes(params.seriesId);
       return jsonResult({
         commandId: command.id,
         status: command.status,
-        message: `Searching for every missing episode of ${series.title}.`,
+        message: params.in4k
+          ? `Searching for every monitored episode of ${series.title} in 4K.`
+          : `Searching for every missing episode of ${series.title}.`,
         seriesId: series.id,
         seriesTitle: series.title,
         tvdbId: series.tvdbId,
+        ...(monitoringActions.length > 0 ? { monitoringActions } : {}),
       });
     }
 
@@ -702,6 +732,73 @@ const manualImportTool: Tool<typeof manualImportParams> = {
   },
 };
 
+const releaseScopeParams = {
+  seriesId: Type.Number({ description: "The Sonarr ID of the series" }),
+  seasonNumber: Type.Number({ description: "The season to look for" }),
+  episodeId: Type.Optional(
+    Type.Number({
+      description: "The Sonarr ID of one episode of that season. Omit for the season as a whole.",
+    }),
+  ),
+};
+
+const getSeriesReleasesParams = Type.Object(releaseScopeParams);
+
+const getSeriesReleasesTool: Tool<typeof getSeriesReleasesParams> = {
+  name: "get_series_releases",
+  description:
+    "Ask the indexers which releases they have right now for a season or one episode of a series in the library, best first by Sonarr's own ranking. `approved` are ones Sonarr would take now, `approvedIn4k` ones it would take once download_episodes is called with `in4k`, and `rejected` the best of each quality it would refuse, with why; grab_series_release can still get those. `fullSeason` marks a whole season in one download. This is how to answer whether a good version is available — not web search. It grabs nothing, and can take half a minute.",
+  parameters: getSeriesReleasesParams,
+  label: "Searching indexers for releases",
+  summary: "Checked available releases (TV)",
+  async execute(params) {
+    const [series, profiles, releases] = await Promise.all([
+      sonarr.getSeries(params.seriesId),
+      sonarr.getQualityProfiles(),
+      sonarr.getReleases(params),
+    ]);
+    const profile = profiles.find((each) => each.id === series.qualityProfileId);
+    return jsonResult(summarizeReleases(releases, profile));
+  },
+};
+
+const grabSeriesReleaseParams = Type.Object({
+  ...releaseScopeParams,
+  releaseId: Type.String({
+    description:
+      "The `releaseId` get_series_releases gave, for this same season and, if one was given, episode",
+  }),
+});
+
+export const grabSeriesReleaseTool: Tool<typeof grabSeriesReleaseParams> = {
+  name: "grab_series_release",
+  description:
+    "Download one particular release from get_series_releases, even one Sonarr rejects for its size or quality, such as a full 4K remux. Use it when the user wants something download_episodes would not pick. It replaces the copies held, but only where its quality ranks at least as high. A release rejected for ignored terms, such as Dolby Vision, was ruled out on purpose: take one only if the user asked for exactly that.",
+  parameters: grabSeriesReleaseParams,
+  label: "Downloading a chosen release from Sonarr",
+  action: true,
+  summary: (args, payload) =>
+    `Grabbed a chosen release of ${seriesName(payload)} season ${args.seasonNumber}`,
+  async execute(params) {
+    const [series, releases] = await Promise.all([
+      sonarr.getSeries(params.seriesId),
+      sonarr.getReleases(params),
+    ]);
+    const release = await releaseToGrab(releases, params.releaseId);
+    if (is4k(release)) await sonarr.allow4k(series);
+    await sonarr.grabRelease(release);
+
+    return jsonResult({
+      seriesId: series.id,
+      seriesTitle: series.title,
+      tvdbId: series.tvdbId,
+      grabbed: toGrabbed(release),
+      message:
+        "Sonarr sent it to the download client. It shows in get_series_queue, usually within a minute.",
+    });
+  },
+};
+
 export const sonarrTools = [
   getAllSeriesTool,
   getSeriesByIdTool,
@@ -712,6 +809,8 @@ export const sonarrTools = [
   getSeriesQueueTool,
   getCalendarTool,
   downloadEpisodesTool,
+  getSeriesReleasesTool,
+  grabSeriesReleaseTool,
   getSeriesHistoryTool,
   manualImportTool,
 ];

@@ -321,6 +321,8 @@ interface SeriesRequestInput extends SeriesRef {
   seasons?: number[];
   /** Keep up with new seasons. Absent follows a series still airing, or leaves a held one as it is. */
   follow?: boolean;
+  /** Take 4K, for the series as a whole. Absent is no when adding, and leaves a held one as it is. */
+  in4k?: boolean;
   requestedBy?: Requester;
   posterPath?: string;
 }
@@ -359,6 +361,7 @@ export async function requestSeries(
     const addition: SeriesAddition = {
       seasons: input.seasons ?? regularSeasons(lookup),
       follow: input.follow ?? isContinuing(lookup),
+      in4k: input.in4k ?? false,
     };
     if (!lookup.id && addition.seasons.length === 0 && !addition.follow) {
       throw new NothingRequestedError();
@@ -367,7 +370,10 @@ export async function requestSeries(
     const { added, series } = await findOrAddSeries(input, lookup, addition);
 
     let changed = false;
-    if (!added && input.seasons) changed = await wantSeasons(series, input.seasons);
+    if (!added && input.in4k) changed = await sonarr.allow4k(series);
+    if (!added && input.seasons) {
+      changed = (await wantSeasons(series, input.seasons)) || changed;
+    }
     if (!added && input.follow !== undefined) {
       changed = (await setFollowing(series, input.follow)) || changed;
     }
@@ -446,6 +452,8 @@ export async function requestSeason(input: {
   tmdbId?: number;
   tvdbId?: number;
   seasonNumber: number;
+  /** As for a series: it applies to every season of it. */
+  in4k?: boolean;
   requestedBy?: Requester;
   posterPath?: string;
 }): Promise<{ status: RequestStatus; series: SonarrSeries; seasonNumber: number }> {
@@ -457,7 +465,9 @@ export async function requestSeason(input: {
     const { added, series } = await findOrAddSeries(input, lookup, {
       seasons: [seasonNumber],
       follow: false,
+      in4k: input.in4k ?? false,
     });
+    if (!added && input.in4k) await sonarr.allow4k(series);
     const changed = !added && (await wantSeasons(series, [seasonNumber]));
 
     if (input.requestedBy) {
@@ -517,7 +527,11 @@ export async function requestEpisode(input: {
   return withRequestedSeriesLock(input, async () => {
     const { seasonNumber, episodeNumber } = input;
     const lookup = await lookupSeries(input);
-    const { added, series } = await findOrAddSeries(input, lookup, { seasons: [], follow: false });
+    const { added, series } = await findOrAddSeries(input, lookup, {
+      seasons: [],
+      follow: false,
+      in4k: false,
+    });
     const status: RequestStatus = added ? "added" : "existing";
 
     const episodes = await sonarr.getEpisodes(series.id);

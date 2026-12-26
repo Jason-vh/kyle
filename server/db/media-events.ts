@@ -136,6 +136,7 @@ export function extractMediaEvent(
       };
 
     case "download_episodes":
+    case "grab_series_release":
     case "search_episodes":
       // Handle both current and historical tool name
       if (parsed.seriesTitle && parsed.seriesId) {

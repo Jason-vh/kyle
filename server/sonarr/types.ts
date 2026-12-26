@@ -212,31 +212,6 @@ export interface SonarrQueueResponse {
   records: SonarrQueueItem[];
 }
 
-export interface SonarrQualityProfile {
-  id: number;
-  name: string;
-  upgradeAllowed: boolean;
-  cutoff: number;
-  items: Array<{
-    quality?: {
-      id: number;
-      name: string;
-      source: string;
-      resolution: number;
-    };
-    items?: Array<{
-      quality: {
-        id: number;
-        name: string;
-        source: string;
-        resolution: number;
-      };
-      allowed: boolean;
-    }>;
-    allowed: boolean;
-  }>;
-}
-
 export interface SonarrRootFolder {
   id: number;
   path: string;

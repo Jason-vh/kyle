@@ -6,25 +6,28 @@ import type {
   SonarrHistoryItem,
   SonarrHistoryResponse,
   SonarrManualImportItem,
-  SonarrQualityProfile,
   SonarrQueueResponse,
   SonarrRootFolder,
   SonarrSeries,
 } from "./types.ts";
+import { pickProfile, profileToAllow4k } from "#server/releases/profiles.ts";
+import type { QualityProfile, Release } from "#server/releases/types.ts";
 import { createApiClient, optional } from "#server/http/client.ts";
 import { readAllPages } from "#server/http/pagination.ts";
 import { requireEnv } from "#server/config.ts";
 
-const request = createApiClient({
-  service: "sonarr",
-  config: () => {
-    const [host, apiKey] = requireEnv("SONARR_HOST", "SONARR_API_KEY");
-    return {
-      baseUrl: `${host}/api/v3`,
-      headers: { "X-Api-Key": apiKey, "Content-Type": "application/json" },
-    };
-  },
-});
+function config() {
+  const [host, apiKey] = requireEnv("SONARR_HOST", "SONARR_API_KEY");
+  return {
+    baseUrl: `${host}/api/v3`,
+    headers: { "X-Api-Key": apiKey, "Content-Type": "application/json" },
+  };
+}
+
+const request = createApiClient({ service: "sonarr", config });
+
+/** Sonarr answers an interactive search only once every indexer has. */
+const searchRequest = createApiClient({ service: "sonarr", config, timeoutMs: 90_000 });
 
 export async function getSeries(seriesId: number): Promise<SonarrSeries> {
   return request<SonarrSeries>(`/series/${seriesId}`);
@@ -44,6 +47,7 @@ export interface SeriesAddition {
   seasons: number[];
   /** Monitor seasons announced later, so the series is kept up with. */
   follow: boolean;
+  in4k: boolean;
 }
 
 /**
@@ -54,16 +58,9 @@ export interface SeriesAddition {
  */
 export async function addSeries(
   lookup: SonarrSeries,
-  { seasons, follow }: SeriesAddition,
+  { seasons, follow, in4k }: SeriesAddition,
 ): Promise<SonarrSeries> {
-  const [qualityProfiles, rootFolders] = await Promise.all([
-    getQualityProfiles(),
-    getRootFolders(),
-  ]);
-
-  if (qualityProfiles.length === 0) {
-    throw new Error("No quality profiles found");
-  }
+  const [profiles, rootFolders] = await Promise.all([getQualityProfiles(), getRootFolders()]);
 
   if (rootFolders.length === 0) {
     throw new Error("No root folders found");
@@ -74,7 +71,7 @@ export async function addSeries(
     title: lookup.title,
     year: lookup.year,
     tvdbId: lookup.tvdbId,
-    qualityProfileId: qualityProfiles[0]!.id,
+    qualityProfileId: pickProfile(profiles, in4k).id,
     languageProfileId: 1,
     rootFolderPath: rootFolders[0]!.path,
     monitored: true,
@@ -143,8 +140,51 @@ export async function getQueue(options?: { seriesIds?: number[] }): Promise<Sona
   return response;
 }
 
-async function getQualityProfiles(): Promise<SonarrQualityProfile[]> {
-  return request<SonarrQualityProfile[]>("/qualityprofile");
+export async function getQualityProfiles(): Promise<QualityProfile[]> {
+  return request<QualityProfile[]>("/qualityprofile");
+}
+
+/**
+ * Lets Sonarr take 4K releases of a series, all its seasons included, and says
+ * whether that is new. Changes the series given too, so saving it later does
+ * not undo this.
+ */
+export async function allow4k(series: SonarrSeries): Promise<boolean> {
+  const profile = profileToAllow4k(await getQualityProfiles(), series.qualityProfileId);
+  if (!profile) return false;
+
+  series.qualityProfileId = profile.id;
+  await updateSeries(series.id, series);
+  return true;
+}
+
+/** What to list releases of: a season, or one episode of it. */
+export interface ReleaseScope {
+  seriesId: number;
+  seasonNumber: number;
+  episodeId?: number;
+}
+
+/**
+ * Asks every indexer what it has, best first by Sonarr's own ranking; grabs
+ * nothing. Indexers answer with other seasons too, which are left out.
+ */
+export async function getReleases(scope: ReleaseScope): Promise<Release[]> {
+  const { seriesId, seasonNumber, episodeId } = scope;
+  const query =
+    episodeId === undefined
+      ? `seriesId=${seriesId}&seasonNumber=${seasonNumber}`
+      : `episodeId=${episodeId}`;
+  const releases = await searchRequest<Release[]>(`/release?${query}`);
+  return releases.filter((release) => release.mappedSeasonNumber === seasonNumber);
+}
+
+/** Downloads one release whatever Sonarr thinks of it. Only works soon after `getReleases` listed it. */
+export async function grabRelease(release: Release): Promise<void> {
+  await searchRequest<unknown>("/release", {
+    method: "POST",
+    body: JSON.stringify({ guid: release.guid, indexerId: release.indexerId }),
+  });
 }
 
 async function getRootFolders(): Promise<SonarrRootFolder[]> {
