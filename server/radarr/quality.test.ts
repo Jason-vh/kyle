@@ -30,6 +30,7 @@ const remux = {
   quality: { quality: { name: "Remux-2160p", resolution: 2160 } },
   size: 90 * GB,
   downloadAllowed: true,
+  rejections: ["too big"] as string[],
 } as Release;
 const disc = {
   ...remux,

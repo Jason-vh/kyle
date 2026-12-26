@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { summarizeReleases } from "./releases.ts";
+import { releaseId, releaseToGrab, summarizeReleases } from "./releases.ts";
 import type { QualityProfile, Release } from "./types.ts";
 
 const GB = 1024 ** 3;
@@ -142,6 +142,16 @@ describe("summarizeReleases", () => {
     expect(summary.rejected[0]).toMatchObject({ episodes: [4] });
     expect(summary.rejected[3]).toMatchObject({ fullSeason: true });
     expect(summary.rejected[3]).not.toHaveProperty("episodes");
+  });
+
+  test("a release a release profile blocks is neither shown nor grabbed", async () => {
+    const blocked = release({
+      approved: false,
+      rejections: ["Contains these ignored terms: /DV/i"],
+    });
+
+    expect(summarizeReleases([blocked], profile(true)).rejected).toEqual([]);
+    await expect(releaseToGrab([blocked], releaseId(blocked))).rejects.toThrow("blocks");
   });
 
   test("leaves out releases of who knows what", () => {

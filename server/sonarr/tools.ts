@@ -773,7 +773,7 @@ const grabSeriesReleaseParams = Type.Object({
 export const grabSeriesReleaseTool: Tool<typeof grabSeriesReleaseParams> = {
   name: "grab_series_release",
   description:
-    "Download one particular release from get_series_releases, even one Sonarr rejects for its size or quality, such as a full 4K remux. Use it when the user wants something download_episodes would not pick. It replaces the copies held, but only where its quality ranks at least as high. A release rejected for ignored terms, such as Dolby Vision, was ruled out on purpose: take one only if the user asked for exactly that.",
+    "Download one particular release from get_series_releases, even one Sonarr rejects for its size or quality, such as a full 4K remux. Use it when the user wants something download_episodes would not pick. It replaces the copies held, but only where its quality ranks at least as high.",
   parameters: grabSeriesReleaseParams,
   label: "Downloading a chosen release from Sonarr",
   action: true,

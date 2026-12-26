@@ -45,6 +45,11 @@ function isRefusedOnlyByProfile(release: Release): boolean {
   return is4k(release) && release.rejections.every((reason) => PROFILE_REJECTION.test(reason));
 }
 
+/** Ruled out by a release profile in Radarr or Sonarr, as Dolby Vision is. */
+function isBlocked(release: Release): boolean {
+  return release.rejections.some((reason) => reason.startsWith("Contains these ignored terms"));
+}
+
 /** Capped per quality, or a long run of remuxes would hide every smaller release. */
 function bestOfEachQuality(releases: Release[]): Release[] {
   const groups = Map.groupBy(releases, (release) => {
@@ -57,7 +62,9 @@ function bestOfEachQuality(releases: Release[]): Release[] {
 export function summarizeReleases(releases: Release[], profile: QualityProfile | undefined) {
   const profileAllows4k = profile !== undefined && allows4k(profile);
   const approved = releases.filter((release) => release.approved);
-  const refused = releases.filter((release) => !release.approved && release.downloadAllowed);
+  const refused = releases.filter(
+    (release) => !release.approved && release.downloadAllowed && !isBlocked(release),
+  );
   const approvedIn4k = profileAllows4k ? [] : refused.filter(isRefusedOnlyByProfile);
   const rejected = refused.filter((release) => !approvedIn4k.includes(release));
   return {
@@ -91,6 +98,7 @@ export async function releaseToGrab(releases: Release[], id: string): Promise<Re
   if (!release.downloadAllowed) {
     throw new Error("It is not clear which title that release is of, so it cannot be imported.");
   }
+  if (isBlocked(release)) throw new Error("A release profile blocks that release.");
   await ensureRoomFor(sizeInGb(release.size));
   return release;
 }

@@ -31,6 +31,7 @@ const seasonPack = {
   quality: { quality: { name: "Bluray-2160p Remux", resolution: 2160 } },
   size: 300 * GB,
   downloadAllowed: true,
+  rejections: ["too big"] as string[],
   fullSeason: true,
   mappedSeasonNumber: 2,
 } as Release;
